@@ -16,7 +16,6 @@ import urllib.request
 from collections import defaultdict
 
 DASHBOARD_URL = "https://akavain.github.io/Vuokraovi/"
-CITIES = ["Helsinki", "Espoo", "Vantaa", "Turku", "Tampere"]
 PKS = ["Helsinki", "Espoo", "Vantaa"]
 
 
@@ -63,9 +62,19 @@ def build():
         chg = f"{fi_signed(now - before)} vs. {fi_date(prev)}" if before is not None else "ei vertailudataa"
         return label, fi_num(now), chg
 
-    rent = [r for r in [line("Pääkaupunkiseutu", urls(PKS))] + [line(c, urls([c])) for c in CITIES] if r]
+    # regions in mapping order (column Alue); the capital region is also shown city by city
+    regions = {}
+    for m in mapping:
+        regions.setdefault(m.get("Alue") or ("Pääkaupunkiseutu" if m["Kaupunki"] in PKS else "Muut kaupungit"), [])
+        reg = regions[m.get("Alue") or ("Pääkaupunkiseutu" if m["Kaupunki"] in PKS else "Muut kaupungit")]
+        if m["Kaupunki"] not in reg:
+            reg.append(m["Kaupunki"])
+    cities = [c for cs in regions.values() for c in cs]
+    rent = [line("Pääkaupunkiseutu", urls(PKS))] + [line(c, urls([c])) for c in PKS]
+    rent += [line(reg, urls(cs)) for reg, cs in regions.items() if reg != "Pääkaupunkiseutu"]
+    rent = [r for r in rent if r]
     aso = [r for r in [line("Asumisoikeus, pääkaupunkiseutu", urls(PKS, forms=("Asumisoikeus",))),
-                       line("Asumisoikeus, kaikki kaupungit", urls(CITIES, forms=("Asumisoikeus",)))] if r]
+                       line("Asumisoikeus, kaikki kaupungit", urls(cities, forms=("Asumisoikeus",)))] if r]
     rows = rent + aso
 
     subject = f"Vuokraovi-data päivitetty {fi_date(last)}"

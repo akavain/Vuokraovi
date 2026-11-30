@@ -79,6 +79,13 @@ header p { margin: 0; color: var(--on-bg-2); }
 .brace .bl { flex: 1; border-top: 1.5px solid currentColor; margin-top: 5.25px; }
 .pks .pkschip { align-self: center; }
 .citygroup { display: flex; gap: 6px; align-items: flex-start; }
+.fgroup.cities { flex-basis: 100%; }
+.regions { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; align-items: start; }
+.region { display: contents; }
+.region .chips { align-items: center; }
+.chip.regchip { font-weight: 600; }
+.chip[aria-pressed="mixed"] { border-color: var(--chip-on-bg); box-shadow: inset 0 -3px 0 var(--chip-on-bg); }
+.rownote { font-size: 11px; color: var(--ink-3); margin-left: 4px; white-space: nowrap; }
 .months { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
 .monthin { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--chip-border); border-radius: 8px; background: var(--chip-bg); color: var(--ink); }
 
@@ -127,6 +134,8 @@ th:first-child, td:first-child { text-align: left; }
 th { font-weight: 400; color: var(--ink-3); font-size: 13px; }
 td .chg { display: block; font-size: 11px; color: var(--ink-3); }
 tr.total td { font-weight: 700; }
+tr.reg td { font-weight: 700; background: var(--soft-bg, rgba(148,168,152,.12)); }
+tr.sub td:first-child { padding-left: 22px; color: var(--ink-2); }
 .tablewrap { overflow-x: auto; }
 footer { color: var(--on-bg-2); font-size: 12px; margin-top: 20px; }
 footer a { color: inherit; }
@@ -136,7 +145,8 @@ footer a { color: inherit; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   header h1 { font-size: 24px; } .kpi .v { font-size: 24px; }
   th, td { padding: 6px 5px; } .card { padding: 16px 14px; } .filtercard { padding: 12px 14px; }
-  .filters { flex-direction: column; } .ftime { border-left: 0; padding-left: 0; } .ftime .months { flex-direction: row; align-items: center; }
+  .filters { flex-direction: column; }
+  .regions { grid-template-columns: 1fr; gap: 4px; } .region .regchip { margin-top: 6px; justify-self: start; } .ftime { border-left: 0; padding-left: 0; } .ftime .months { flex-direction: row; align-items: center; }
   .filtercard .fhead { display: flex; }
   .seg button { padding: 4px 9px; }
   .filtercard:not(.open) #filtersMain { display: none; }
@@ -188,7 +198,7 @@ footer a { color: inherit; }
   </section>
 
   <section class="card">
-    <h2>Viimeisin data kaupungeittain</h2>
+    <h2>Viimeisin data alueittain ja kaupungeittain</h2>
     <p class="sub" id="tableSub"></p>
     <div class="tablewrap"><table id="latestTable"></table></div>
   </section>
@@ -209,6 +219,7 @@ const DIMS = [
 ];
 const PKS = ['Helsinki', 'Espoo', 'Vantaa'];
 const PRESETS = [ ['3 kk', 91], ['Vuoden alusta', 'ytd'], ['12 kk', 365], ['Kaikki', 0] ];
+let REGIONS = [];   // [[region, [cities…]], …] in mapping order; filled from URL_Mapping.csv (column Alue)
 const ORDER = { Kaupunki: ['Helsinki','Espoo','Vantaa','Turku','Tampere'], Huoneita: ['1','2','3','4+'], Tila: ['Kaikki','Heti vapaa'], Asumismuoto: ['Vuokra','Asumisoikeus'] };
 const MONTHS = ['tammi','helmi','maalis','huhti','touko','kesä','heinä','elo','syys','loka','marras','joulu'];
 const nf = new Intl.NumberFormat('fi-FI');
@@ -273,7 +284,12 @@ function bounds() {
 }
 const inBounds = (pts, [a, b]) => pts.filter(p => p.date >= a && p.date <= b);
 // Earliest date from which the selection with dim=value has complete data (other dims as currently selected).
-function sinceFor(dim, values) { const f = firstValid(series(selectedUrls({ [dim]: new Set(values) }))); return f ? f.date : null; }
+let sinceCache = new Map();
+function sinceFor(dim, values) {
+  const k = dim + '|' + values.join(',');
+  if (!sinceCache.has(k)) { const f = firstValid(series(selectedUrls({ [dim]: new Set(values) }))); sinceCache.set(k, f ? f.date : null); }
+  return sinceCache.get(k);
+}
 // Start date to flag for an option: only when it starts later than the earliest-starting option of the same dimension,
 // so the label points at the option that actually causes the gap (e.g. Turku), not at every option it affects.
 function lateStart(dim, v) {
@@ -328,28 +344,38 @@ function renderFilters(root) {
     const g = document.createElement('div'); g.className = 'fgroup';
     g.innerHTML = `<div class="flabel">${d.label}</div>`;
     if (d.key === 'Kaupunki') {
-      const wrap = document.createElement('div'); wrap.className = 'citygroup';
-      const pks = document.createElement('div'); pks.className = 'pks';
-      const row = document.createElement('div'); row.className = 'chips';
-      for (const v of PKS) row.appendChild(chip(v, state.Kaupunki.has(v), () => toggle('Kaupunki', v)));
-      pks.appendChild(row); pks.appendChild(braceEl());
-      const allOn = PKS.every(v => state.Kaupunki.has(v));
-      pks.appendChild(chip('Pääkaupunkiseutu', allOn, () => {
-        if (allOn) { const rest = [...state.Kaupunki].filter(v => !PKS.includes(v)); if (rest.length) PKS.forEach(v => state.Kaupunki.delete(v)); }
-        else PKS.forEach(v => state.Kaupunki.add(v));
-        update();
-      }, 'pkschip'));
-      wrap.appendChild(pks);
-      const others = ORDER.Kaupunki.filter(v => !PKS.includes(v));
-      const starts = others.map(v => lateStart('Kaupunki', v));
-      const shared = starts[0] && starts.every(x => x === starts[0]);
-      const grp = document.createElement('div'); grp.className = shared ? 'pks' : '';
-      const rest = document.createElement('div'); rest.className = 'chips';
-      others.forEach(v => rest.appendChild(chip(v, state.Kaupunki.has(v), () => toggle('Kaupunki', v))));
-      grp.appendChild(rest);
-      if (shared) { grp.appendChild(braceEl()); const n = document.createElement('span'); n.className = 'bracenote'; n.textContent = 'data alkaen ' + fmtD(starts[0]); grp.appendChild(n); }
-      wrap.appendChild(grp); g.appendChild(wrap);
-      lateNotes('Kaupunki', shared ? PKS : ORDER.Kaupunki).forEach(n => g.appendChild(n));
+      g.classList.add('cities');
+      const grid = document.createElement('div'); grid.className = 'regions';
+      for (const [reg, cities] of REGIONS) {
+        const row = document.createElement('div'); row.className = 'region';
+        const on = cities.filter(c => state.Kaupunki.has(c)).length;
+        row.appendChild(chip(reg, on === cities.length ? 'true' : on ? 'mixed' : 'false', () => {
+          if (on === cities.length) { if ([...state.Kaupunki].some(c => !cities.includes(c))) cities.forEach(c => state.Kaupunki.delete(c)); }
+          else cities.forEach(c => state.Kaupunki.add(c));
+          update();
+        }, 'regchip'));
+        const ch = document.createElement('div'); ch.className = 'chips';
+        if (cities.length > 1 || cities[0] !== reg) cities.forEach(c => ch.appendChild(chip(c, state.Kaupunki.has(c), () => toggle('Kaupunki', c))));
+        // later-starting cities in this region: one short note at the end of the row
+        const late = {}; cities.forEach(c => { const s = lateStart('Kaupunki', c); if (s) (late[s] = late[s] || []).push(c); });
+        const ents = Object.entries(late).sort();
+        if (ents.length) {
+          const n = document.createElement('span'); n.className = 'rownote';
+          n.textContent = ents.length === 1 && ents[0][1].length === cities.length ? `data alkaen ${fmtD(ents[0][0])}`
+            : ents.map(([d, cs]) => `${cs.join(', ')}: data alkaen ${fmtD(d)}`).join(' · ');
+          ch.appendChild(n);
+        }
+        row.appendChild(ch); grid.appendChild(row);
+      }
+      // quick toggle for everything
+      const allRow = document.createElement('div'); allRow.className = 'region';
+      const allOn = ORDER.Kaupunki.every(c => state.Kaupunki.has(c));
+      allRow.appendChild(chip('Kaikki kaupungit', allOn, () => {
+        state.Kaupunki = allOn ? new Set(PKS) : new Set(ORDER.Kaupunki); update();
+      }, 'regchip'));
+      allRow.appendChild(document.createElement('div'));
+      grid.appendChild(allRow);
+      g.appendChild(grid);
     } else if (!d.multi) {
       g.appendChild(seg(ORDER[d.key].map(v => ({ label: d.fmt ? d.fmt(v) : v, on: state[d.key].has(v), onclick: () => toggle(d.key, v) })), d.label));
       lateNotes(d.key, ORDER[d.key]).forEach(n => g.appendChild(n));
@@ -380,8 +406,12 @@ function renderFilters(root) {
   root.appendChild(g);
 }
 function summaryText() {
-  const c = state.Kaupunki, others = ORDER.Kaupunki.filter(v => !PKS.includes(v) && c.has(v));
-  const city = PKS.every(v => c.has(v)) ? ['Pääkaupunkiseutu', ...others].join(' + ') : ORDER.Kaupunki.filter(v => c.has(v)).join(', ');
+  const c = state.Kaupunki, parts = [];
+  for (const [reg, cities] of REGIONS) {
+    const on = cities.filter(x => c.has(x));
+    if (on.length === cities.length && cities.length > 1) parts.push(reg); else parts.push(...on);
+  }
+  const city = ORDER.Kaupunki.every(x => c.has(x)) ? 'Kaikki kaupungit' : parts.join(', ');
   const rooms = state.Huoneita.size === 4 ? 'kaikki huoneluvut' : ORDER.Huoneita.filter(v => state.Huoneita.has(v)).map(v => v + ' h').join(', ');
   const [a, b] = bounds();
   return `${city} · ${rooms} · ${[...state.Tila][0]} · ${ORDER.Asumismuoto.filter(v => state.Asumismuoto.has(v)).join(' + ')} · ${fmtD(a)}–${fmtD(b)}`;
@@ -603,10 +633,18 @@ function renderMain(full, bnd) {
   const stats = document.getElementById('mainStats');
   const fv = firstValid(full);
   // which selected options limit the shared history?
-  let limiting = [];
-  if (fv && fv.date > dates[0]) for (const d of DIMS) for (const v of state[d.key]) { const s = lateStart(d.key, v); if (s && s >= fv.date) limiting.push(d.fmt ? d.fmt(v) : v); }
+  let limiting = [], manyCities = 0;
+  if (fv && fv.date > dates[0]) for (const d of DIMS) {
+    const vs = [...state[d.key]].filter(v => { const s = lateStart(d.key, v); return s && s >= fv.date; });
+    // many late cities: name whole regions, or just give the count, instead of a 30-name list
+    if (d.key === 'Kaupunki' && vs.length > 4) {
+      const named = [], rest = new Set(vs);
+      for (const [reg, cs] of REGIONS) if (cs.length > 1 && cs.every(c => rest.has(c))) { named.push(reg); cs.forEach(c => rest.delete(c)); }
+      if (named.length + rest.size <= 5) limiting.push(...named, ...rest); else manyCities = vs.length;
+    } else limiting.push(...vs.map(v => d.fmt ? d.fmt(v) : v));
+  }
   note.innerHTML = fv && fv.date > dates[0]
-    ? `<div class="note"><b>Valinnan yhtenäinen data alkaa ${fmtD(fv.date)}</b>${limiting.length ? ', koska valinnalle ' + (limiting.length > 1 ? limiting.slice(0, -1).join(', ') + ' ja ' + limiting[limiting.length - 1] : limiting[0]) + ' on dataa vasta siitä alkaen' : ''}. Aiempi jakso näkyy kuvissa vaaleanpunaisella taustalla. Kuvaajien muutokset lasketaan vain vertailukelpoiselta ajalta.</div>` : '';
+    ? `<div class="note"><b>Valinnan yhtenäinen data alkaa ${fmtD(fv.date)}</b>${manyCities ? `, koska ${manyCities} valitulle kaupungille (merkitty suodattimissa) on dataa vasta siitä alkaen` : limiting.length ? ', koska valinnalle ' + (limiting.length > 1 ? limiting.slice(0, -1).join(', ') + ' ja ' + limiting[limiting.length - 1] : limiting[0]) + ' on dataa vasta siitä alkaen' : ''}. Aiempi jakso näkyy kuvissa vaaleanpunaisella taustalla. Kuvaajien muutokset lasketaan vain vertailukelpoiselta ajalta.</div>` : '';
   const inR = inBounds(full, bnd), comp = inR.filter(isComplete), c1 = comp[comp.length - 1];
   stats.innerHTML = state.mode === 'yoy' || !c1 ? '' : `<div class="v">${fmtN(c1.v)}</div><div class="d">${changeText(inR) || '&nbsp;'}</div>`;
   if (state.mode === 'yoy') {
@@ -619,17 +657,20 @@ function renderMain(full, bnd) {
 }
 function renderMultiples(bnd) {
   const sc = document.getElementById('splitChips'); sc.innerHTML = '';
-  sc.appendChild(seg([['Kaupunki', 'Kaupunki'], ['Huoneita', 'Huoneluku'], ['Asumismuoto', 'Asumismuoto']].map(([key, lbl]) =>
+  sc.appendChild(seg([['Alue', 'Alue'], ['Kaupunki', 'Kaupunki'], ['Huoneita', 'Huoneluku'], ['Asumismuoto', 'Asumismuoto']].map(([key, lbl]) =>
     ({ label: lbl, on: state.split === key, onclick: () => { state.split = key; update(); } })), 'Jaottelu'));
   const grid = document.getElementById('multiples'); grid.innerHTML = '';
   const dimDef = DIMS.find(d => d.key === state.split);
-  for (const v of ORDER[state.split].filter(v => state[state.split].has(v))) {
-    const pts = inBounds(series(selectedUrls({ [state.split]: new Set([v]) })), bnd);
+  const items = state.split === 'Alue'
+    ? REGIONS.map(([reg, cs]) => [reg, { Kaupunki: new Set(cs.filter(c => state.Kaupunki.has(c))) }]).filter(([, o]) => o.Kaupunki.size)
+    : ORDER[state.split].filter(v => state[state.split].has(v)).map(v => [dimDef.fmt ? dimDef.fmt(v) : v, { [state.split]: new Set([v]) }]);
+  for (const [v, ov] of items) {
+    const pts = inBounds(series(selectedUrls(ov)), bnd);
     const valid = pts.filter(isComplete);
     const last = valid[valid.length - 1], first = valid[0];
     const div = document.createElement('div'); div.className = 'mini';
     const chgTxt = changeText(pts);
-    div.innerHTML = `<div class="t">${dimDef.fmt ? dimDef.fmt(v) : v}</div><div class="v">${last ? fmtN(last.v) : '–'}</div><div class="d">${chgTxt || '&nbsp;'}</div>`;
+    div.innerHTML = `<div class="t">${v}</div><div class="v">${last ? fmtN(last.v) : '–'}</div><div class="d">${chgTxt || '&nbsp;'}</div>`;
     const c = document.createElement('div'); c.className = 'chart'; div.appendChild(c); grid.appendChild(div);
     drawLine(c, pts, { compact: true, height: 80, domain: bnd, label: `${v}: ilmoitusten määrä` });
   }
@@ -647,11 +688,16 @@ function renderTable([, b]) {
   };
   const urlsFor = (city, rooms) => mapping.filter(m => (!city || m.Kaupunki === city) && (!rooms || m.Huoneita === rooms) && m.Tila === tila && state.Asumismuoto.has(m.Asumismuoto)).map(m => m.URL);
   let html = '<thead><tr><th>Kaupunki</th>' + ORDER.Huoneita.map(r => `<th>${r} h</th>`).join('') + '<th>Yhteensä</th></tr></thead><tbody>';
-  for (const city of ORDER.Kaupunki) html += `<tr><td>${city}</td>` + ORDER.Huoneita.map(r => cell(urlsFor(city, r))).join('') + cell(urlsFor(city, null)) + '</tr>';
+  const urlsForCities = (cities, rooms) => mapping.filter(m => cities.includes(m.Kaupunki) && (!rooms || m.Huoneita === rooms) && m.Tila === tila && state.Asumismuoto.has(m.Asumismuoto)).map(m => m.URL);
+  for (const [reg, cities] of REGIONS) {
+    if (cities.length > 1) html += `<tr class="reg"><td>${reg}</td>` + ORDER.Huoneita.map(r => cell(urlsForCities(cities, r))).join('') + cell(urlsForCities(cities, null)) + '</tr>';
+    for (const city of cities) html += `<tr${cities.length > 1 ? ' class="sub"' : ''}><td>${city}</td>` + ORDER.Huoneita.map(r => cell(urlsFor(city, r))).join('') + cell(urlsFor(city, null)) + '</tr>';
+  }
   html += '<tr class="total"><td>Kaikki</td>' + ORDER.Huoneita.map(r => cell(urlsFor(null, r))).join('') + cell(urlsFor(null, null)) + '</tr></tbody>';
   document.getElementById('latestTable').innerHTML = html;
 }
 function update() {
+  sinceCache = new Map();
   const bnd = bounds(), full = series(selectedUrls());
   renderFilters(document.getElementById('filtersMain'));
   renderFilters(document.getElementById('filtersFloat'));
@@ -679,6 +725,14 @@ async function init() {
     const get = f => fetch(f, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.text(); });
     const [mapText, dataText] = await Promise.all([get('URL_Mapping.csv'), get('data.csv')]);
     mapping = parseCSV(mapText);
+    const regMap = new Map();
+    for (const m of mapping) {
+      const reg = m.Alue || (PKS.includes(m.Kaupunki) ? 'Pääkaupunkiseutu' : 'Muut kaupungit');
+      if (!regMap.has(reg)) regMap.set(reg, []);
+      if (!regMap.get(reg).includes(m.Kaupunki)) regMap.get(reg).push(m.Kaupunki);
+    }
+    REGIONS = [...regMap.entries()];
+    ORDER.Kaupunki = REGIONS.flatMap(([, cs]) => cs);
     for (const r of parseCSV(dataText)) { if (!byDate.has(r.date)) byDate.set(r.date, new Map()); byDate.get(r.date).set(r.url, +r.vacancy); }
     dates = [...byDate.keys()].sort();
     document.getElementById('updated').innerHTML = `<b>Viimeisin data ${fmtD(dates[dates.length - 1])}</b> · ${dates.length} datahakua ${fmtD(dates[0])} alkaen`;
