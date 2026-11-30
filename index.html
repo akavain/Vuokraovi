@@ -266,7 +266,10 @@ function bounds() {
     return [from, to];
   }
   if (state.preset === 'ytd') { const y0 = last.slice(0, 4) + '-01-01'; return [y0 < first ? first : y0, last]; }
-  return [state.preset ? isoAdd(last, -state.preset) : first, last];
+  if (state.preset) return [isoAdd(last, -state.preset), last];
+  // "Kaikki": start from the first date the current selection has any data, not the first date of the whole dataset
+  const firstSel = series(selectedUrls()).find(p => p.v !== null);
+  return [firstSel ? firstSel.date : first, last];
 }
 const inBounds = (pts, [a, b]) => pts.filter(p => p.date >= a && p.date <= b);
 // Earliest date from which the selection with dim=value has complete data (other dims as currently selected).
@@ -448,10 +451,15 @@ function drawLine(container, pts, opts) {
     const ax = yAxis(add, Y, lo, hi, W, m, Math.max(...valid.map(p => p.v)));
     const totalMonths = Math.max(1, Math.round(span / (30.4 * 864e5)));
     const fit = Math.max(1, Math.floor((W - m.l - m.r) / 64));
+    if (span < 70 * 864e5) {
+      // short range (e.g. a series that started recently): label the data dates instead of months
+      const ds = pts.map(p => p.date), step = Math.max(1, Math.ceil(ds.length / fit));
+      ds.forEach((d, k) => { if (k % step === 0) { const t = add('text', { x: X(d), y: H - 8, 'text-anchor': 'middle' }, ax); t.textContent = `${+d.slice(8)}.${+d.slice(5, 7)}.`; } });
+    }
     const every = [1, 2, 3, 4, 6, 12].find(n => totalMonths / n <= fit) || 12;
     const f = new Date(x0); let y = f.getUTCFullYear(), mo = f.getUTCMonth() + 1, i = 0, lastYear = null;
     if (mo > 11) { mo = 0; y++; }
-    while (true) {
+    while (span >= 70 * 864e5) {
       const iso = `${y}-${String(mo + 1).padStart(2, '0')}-01`;
       if (iso > d1) break;
       if (i % every === 0) {
