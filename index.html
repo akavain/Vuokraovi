@@ -85,7 +85,9 @@ header p { margin: 0; color: var(--on-bg-2); }
 .region .chips { align-items: center; }
 .chip.regchip { font-weight: 600; }
 .chip[aria-pressed="mixed"] { border-color: var(--chip-on-bg); box-shadow: inset 0 -3px 0 var(--chip-on-bg); }
-.moretoggle { font: inherit; font-size: 13px; color: var(--title); background: none; border: 0; padding: 6px 0 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.moretoggle { font: inherit; font-size: 14px; color: var(--title); background: var(--chip-bg); border: 1px dashed var(--chip-on-bg); border-radius: 999px; padding: 5px 14px; min-height: 32px; margin-top: 8px; cursor: pointer; }
+.moretoggle:hover { background: var(--filter-bg); border-style: solid; }
+.moretoggle[aria-expanded="true"] { border-style: solid; }
 .moretoggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .moregrid { margin-top: 8px; padding-top: 10px; border-top: 1px dashed var(--chip-border); }
 .rownote { font-size: 11px; color: var(--ink-3); margin-left: 4px; white-space: nowrap; }
