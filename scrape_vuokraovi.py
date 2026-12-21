@@ -1,17 +1,23 @@
-import requests
-from bs4 import BeautifulSoup
-from datetime import date
-import gspread
-from google.oauth2.service_account import Credentials
-import json
-import os
+"""Weekly Vuokraovi scrape.
+
+Reads the listing count of each saved search below and appends one row per search
+to data.csv (date, url, vacancy), which the dashboard reads. The GitHub workflow
+commits the updated data.csv.
+
+- If data.csv already has today's date, nothing is done (safe to rerun).
+- If fewer than 95 % of the counts can be read, nothing is saved and the run
+  fails, so GitHub sends a failure email and the date stays free for a rerun.
+"""
+import csv
 import re
 import sys
 import time
+from datetime import date
 
-# --- CONFIG ---
-SHEET_NAME = "Vuokraovi_Github"  # Change to your Google Sheet name
-CREDS_FILE = "credentials.json"  # Google service account credentials
+import requests
+from bs4 import BeautifulSoup
+
+DATA_FILE = "data.csv"
 
 URLS = [
     # Helsinki, Espoo, Vantaa (original 48)
@@ -666,58 +672,51 @@ def scrape_count(url, tries=3):
     return None, reason
 
 
-def get_sheet():
-    scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
-    # In GitHub Actions, credentials are stored as a secret and written to a file
-    creds_json = os.environ.get("GOOGLE_CREDENTIALS")
-    if creds_json:
-        creds_dict = json.loads(creds_json)
-        creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-    else:
-        creds = Credentials.from_service_account_file(CREDS_FILE, scopes=scopes)
-    client = gspread.authorize(creds)
-    sheet = client.open(SHEET_NAME).sheet1
-    return sheet
+def read_data(path=DATA_FILE):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def write_data(rows, path=DATA_FILE):
+    rows = sorted(rows, key=lambda r: (r["date"], r["url"]))
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "url", "vacancy"])
+        for r in rows:
+            w.writerow([r["date"], r["url"], r["vacancy"]])
 
 
 def main():
-    today = date.today().strftime("%d.%m.%Y")
+    today = date.today().isoformat()  # data.csv uses ISO dates, e.g. 2026-12-21
     print(f"Running scrape for {today}")
 
-    sheet = get_sheet()
-
-    # Add header row if sheet is empty
-    if sheet.row_count == 0 or sheet.cell(1, 1).value is None:
-        sheet.append_row(["QueryDate", "URL", "Vacancy"])
-
-    # Check if today's data already exists
-    existing = sheet.col_values(1)
-    if today in existing:
+    existing = read_data()
+    if any(r["date"] == today for r in existing):
         print(f"Data for {today} already exists. Skipping.")
         return
 
-    rows, failed = [], []
+    new_rows, failed = [], []
     for url in URLS:
         count, reason = scrape_count(url)
         print(f"{url} -> {count if count is not None else 'FAILED: ' + reason}")
         if count is None:
             failed.append((url, reason))
         else:
-            rows.append([today, url, int(count)])
+            new_rows.append({"date": today, "url": url, "vacancy": int(count)})
         time.sleep(1)  # Be polite, don't hammer the server
 
-    share = len(rows) / len(URLS)
+    share = len(new_rows) / len(URLS)
     if failed:
         print(f"\n{len(failed)} of {len(URLS)} searches failed. First reasons:")
         for url, reason in failed[:5]:
             print(f"  {url}: {reason}")
     if share < MIN_SUCCESS_SHARE:
         # Save nothing, so the date stays free for a rerun, and fail the run so GitHub sends a failure email
-        print(f"\nERROR: only {len(rows)}/{len(URLS)} counts read ({share:.0%}). Nothing was saved. Rerun the workflow later.")
+        print(f"\nERROR: only {len(new_rows)}/{len(URLS)} counts read ({share:.0%}). Nothing was saved. Rerun the workflow later.")
         sys.exit(1)
 
-    sheet.append_rows(rows)
-    print(f"Done! Appended {len(rows)} rows" + (f" ({len(failed)} searches missing this week)." if failed else "."))
+    write_data(existing + new_rows)
+    print(f"Done! Added {len(new_rows)} rows to {DATA_FILE}" + (f" ({len(failed)} searches missing this week)." if failed else "."))
 
 
 if __name__ == "__main__":
