@@ -5,12 +5,12 @@ on:
     - cron: "0 3 * * 0"  # Every Sunday at 3:00 AM UTC (6:00 AM Helsinki summer time, 5:00 AM winter time)
   workflow_dispatch:       # Also allows manual trigger from GitHub UI
     inputs:
-      export_only:
-        description: "Only refresh data.csv for the dashboard (no new scrape)"
+      skip_notify:
+        description: "Scrape, but don't send the email"
         type: boolean
         default: false
       notify_test:
-        description: "Send the update notification now (for testing)"
+        description: "Only send the email now (no scrape)"
         type: boolean
         default: false
 
@@ -31,22 +31,15 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install requests beautifulsoup4 gspread google-auth
+        run: pip install requests beautifulsoup4
 
       - name: Remember latest date before update
         id: before
         run: echo "latest=$(tail -n +2 data.csv | cut -d, -f1 | sort | tail -1)" >> "$GITHUB_OUTPUT"
 
-      - name: Run scraper
-        if: ${{ !inputs.export_only }}
-        env:
-          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+      - name: Run scraper (adds this week's rows to data.csv)
+        if: ${{ !inputs.notify_test }}
         run: python scrape_vuokraovi.py
-
-      - name: Export sheet to data.csv
-        env:
-          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
-        run: python export_data.py
 
       - name: Check for new data
         id: after
@@ -62,16 +55,16 @@ jobs:
           git config user.name "GitHub Actions"
           git add data.csv
           git diff --cached --quiet && { echo "data.csv unchanged"; exit 0; }
-          git commit -m "Update dashboard data $(date -u +%Y-%m-%d)"
+          git commit -m "Vuokraovi data ${{ steps.after.outputs.latest }}"
           git pull --rebase
           git push
 
       - name: Wait for the dashboard to redeploy
-        if: ${{ steps.after.outputs.new == 'true' }}
+        if: ${{ steps.after.outputs.new == 'true' && !inputs.skip_notify }}
         run: sleep 120   # GitHub Pages needs a minute or two before the link shows the new data
 
       - name: Send update notification
-        if: ${{ steps.after.outputs.new == 'true' || inputs.notify_test }}
+        if: ${{ (steps.after.outputs.new == 'true' && !inputs.skip_notify) || inputs.notify_test }}
         env:
           NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
         run: python notify.py
