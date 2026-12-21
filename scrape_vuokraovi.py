@@ -5,6 +5,8 @@ import gspread
 from google.oauth2.service_account import Credentials
 import json
 import os
+import re
+import sys
 import time
 
 # --- CONFIG ---
@@ -629,22 +631,39 @@ URLS = [
 ]
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "fi-FI,fi;q=0.9,en;q=0.8",
 }
+MIN_SUCCESS_SHARE = 0.95  # below this, nothing is saved and the run fails (GitHub then emails a failure notice)
+session = requests.Session()
+session.headers.update(HEADERS)
 
 
-def scrape_count(url):
-    try:
-        response = requests.get(url, headers=HEADERS, timeout=15)
-        soup = BeautifulSoup(response.text, "html.parser")
-        element = soup.find(id="searchResultCount")
-        if element:
-            # Remove spaces (Finnish number formatting uses spaces as thousands separator)
-            return element.text.strip().replace("\xa0", "").replace(" ", "")
-        return None
-    except Exception as e:
-        print(f"Error scraping {url}: {e}")
-        return None
+def scrape_count(url, tries=3):
+    """Return (count as text, None) or (None, reason). Retries with a growing pause."""
+    reason = None
+    for attempt in range(1, tries + 1):
+        try:
+            response = session.get(url, timeout=20)
+            if response.status_code == 200:
+                element = BeautifulSoup(response.text, "html.parser").find(id="searchResultCount")
+                if element:
+                    # Remove spaces (Finnish number formatting uses spaces as thousands separator)
+                    count = element.text.strip().replace("\xa0", "").replace(" ", "")
+                    if count.isdigit():
+                        return count, None
+                    reason = f"unexpected count text {count!r}"
+                else:
+                    title = re.search(r"<title[^>]*>(.*?)</title>", response.text, re.S | re.I)
+                    reason = f"no searchResultCount (title: {title.group(1).strip()[:80] if title else '-'}, {len(response.text)} bytes)"
+            else:
+                reason = f"HTTP {response.status_code}"
+        except Exception as e:
+            reason = f"{type(e).__name__}: {e}"
+        if attempt < tries:
+            time.sleep(5 * attempt)
+    return None, reason
 
 
 def get_sheet():
@@ -677,15 +696,28 @@ def main():
         print(f"Data for {today} already exists. Skipping.")
         return
 
-    rows = []
+    rows, failed = [], []
     for url in URLS:
-        count = scrape_count(url)
-        print(f"{url} -> {count}")
-        rows.append([today, url, count])
+        count, reason = scrape_count(url)
+        print(f"{url} -> {count if count is not None else 'FAILED: ' + reason}")
+        if count is None:
+            failed.append((url, reason))
+        else:
+            rows.append([today, url, int(count)])
         time.sleep(1)  # Be polite, don't hammer the server
 
+    share = len(rows) / len(URLS)
+    if failed:
+        print(f"\n{len(failed)} of {len(URLS)} searches failed. First reasons:")
+        for url, reason in failed[:5]:
+            print(f"  {url}: {reason}")
+    if share < MIN_SUCCESS_SHARE:
+        # Save nothing, so the date stays free for a rerun, and fail the run so GitHub sends a failure email
+        print(f"\nERROR: only {len(rows)}/{len(URLS)} counts read ({share:.0%}). Nothing was saved. Rerun the workflow later.")
+        sys.exit(1)
+
     sheet.append_rows(rows)
-    print(f"Done! Appended {len(rows)} rows.")
+    print(f"Done! Appended {len(rows)} rows" + (f" ({len(failed)} searches missing this week)." if failed else "."))
 
 
 if __name__ == "__main__":
